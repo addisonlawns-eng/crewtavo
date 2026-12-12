@@ -114,7 +114,7 @@
 .rowValue { min-width: 72px; font-weight: 650; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink); }
 .rowShare { font-size: var(--fs-12); color: var(--text-3); text-align: right; font-variant-numeric: tabular-nums; }
 .row[data-quiet] .rowLabel { color: var(--text-3); }
-.row[data-quiet] .rowValue { font-weight: 500; color: var(--text-4); }
+.row[data-quiet] .rowValue { font-weight: 500; color: var(--text-3); }
 .row[data-negative] .rowValue { color: var(--text-3); }
 .empty { margin: 0; padding: 10px 0; font-size: var(--fs-13); color: var(--text-3); }
 
@@ -125,9 +125,9 @@
 .hist b { font-size: var(--fs-12); font-weight: 650; text-align: center; font-variant-numeric: tabular-nums; color: var(--ink); }
 .hist i { display: block; min-height: 3px; border-radius: 5px 5px 0 0; background: var(--invoice); transform-origin: bottom; animation: rise var(--dur-enter) var(--ease-enter) both; }
 .hist [data-slow] i { background: var(--pay-slow); }
-.hist [data-none] b { color: var(--text-4); font-weight: 500; }
+.hist [data-none] b { color: var(--text-3); font-weight: 500; }
 .histX { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 8px; font-size: var(--fs-11); color: var(--text-3); text-align: center; }
-.histX small { display: block; font-size: var(--fs-11); color: var(--text-4); font-variant-numeric: tabular-nums; }
+.histX small { display: block; font-size: var(--fs-11); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .also { position: relative; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--row-divider); font-size: var(--fs-13); }
 .also a { color: var(--green); font-weight: 600; text-decoration: none; }
 .also a:hover { color: var(--green-dark); }
@@ -248,7 +248,7 @@
 
 /* Profit: jobs by margin, the target marked between the columns. */
 .bands { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 0 10px; padding-top: 30px; }
-.bandsY { display: flex; flex-direction: column; justify-content: space-between; height: 190px; font-size: var(--fs-11); color: var(--text-4); text-align: right; font-variant-numeric: tabular-nums; transform: translateY(-7px); }
+.bandsY { display: flex; flex-direction: column; justify-content: space-between; height: 190px; font-size: var(--fs-11); color: var(--text-3); text-align: right; font-variant-numeric: tabular-nums; transform: translateY(-7px); }
 .bandsPlot { position: relative; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 14px; align-items: end; height: 190px; background: linear-gradient(var(--divider), var(--divider)) 0 0 / 100% 1px no-repeat, linear-gradient(var(--divider), var(--divider)) 0 50% / 100% 1px no-repeat, linear-gradient(var(--border), var(--border)) 0 100% / 100% 1px no-repeat; }
 .bandsPlot > div { display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; height: 100%; min-width: 0; }
 .bandsPlot b { font-size: var(--fs-12); font-weight: 650; text-align: center; font-variant-numeric: tabular-nums; color: var(--ink); }
@@ -258,7 +258,7 @@
 .bandsPlot [data-band="loss"] i { background: var(--late3); }
 .bandsPlot [data-band="loss"] b { color: var(--down); }
 .bandsPlot [data-none] i { background: var(--fill-3); }
-.bandsPlot [data-none] b { color: var(--text-4); font-weight: 500; }
+.bandsPlot [data-none] b { color: var(--text-3); font-weight: 500; }
 .target { position: absolute; top: -26px; bottom: 0; width: 0; border-left: 2px dashed var(--ink); }
 .target span { position: absolute; top: 0; left: 8px; font-size: var(--fs-11); font-weight: 650; white-space: nowrap; color: var(--ink); }
 .target[data-flip] span { left: auto; right: 8px; }
@@ -292,7 +292,7 @@
 
 .chart { --halo: var(--page); position: relative; min-width: 0; }
 .chart svg { display: block; overflow: visible; }
-.chart text { font-family: inherit; font-size: 12px; fill: var(--text-4); font-variant-numeric: tabular-nums; }
+.chart text { font-family: inherit; font-size: 12px; fill: var(--text-3); font-variant-numeric: tabular-nums; }
 .grid line { stroke: var(--divider); }
 .grid line[data-base] { stroke: var(--border-strong); }
 .lineNow { fill: none; stroke: var(--invoice); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
