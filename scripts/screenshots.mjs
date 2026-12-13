@@ -87,9 +87,9 @@ async function follow(page, path, text, url) {
 // --- The office, on a desktop ---------------------------------------------------------------------
 const office = await signedIn(EMAIL, DESKTOP);
 await shot(office, "dashboard", "/");
-// The week gets the whole width: the Unscheduled panel starts closed.
+// The month gets the whole width: the Unscheduled panel starts closed.
 await office.evaluate(() => localStorage.setItem("crewtavo.schedule.panel", "closed"));
-await shot(office, "schedule", "/schedule?view=week");
+await shot(office, "schedule", "/schedule?view=month");
 await shot(office, "pipeline", "/pipeline");
 await shot(office, "finance", "/finance?range=90d");
 await shot(office, "equipment", "/equipment");
