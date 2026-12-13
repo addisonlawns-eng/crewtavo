@@ -617,7 +617,8 @@
   /* The Switch menu is a round button beside Stop. */
   .clock-switch { width: var(--control-lg); padding: 0; }
   .clock-switch-text { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .clock-text { flex-basis: 0; }
+  /* The words keep a readable width: when Switch and Stop for the day don't fit beside them, the buttons go on a line of their own. */
+  .clock-text { flex-basis: 0; min-width: 150px; }
   /* Your equipment: the state and buttons go under the name, the buttons on the right. */
   .crew-equipment > .rel-row { flex-wrap: wrap; row-gap: 6px; }
   .crew-equipment .rel-body { flex: 1 1 100%; }
@@ -2417,6 +2418,8 @@ input[type="color"].set-swatch::-moz-color-swatch { border: 0; border-radius: va
 @container tg-event (max-width: 96px) {
   .tg-end, .tg-crew { display: none; }
   .tg-ampm { display: inline; }
+  /* A visit sharing its hours in a busy week: its name on one line with "…", not split inside a word ("Drivewa / y"). */
+  .tg-event .tg-n { display: block; white-space: nowrap; }
 }
 /* Who's on a visit: initials in each person's color, on a row of their own or at the end of the title's line; yours ringed in green. */
 .tg-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
