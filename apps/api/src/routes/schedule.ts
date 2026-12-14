@@ -152,7 +152,7 @@ schedule.post("/schedule/shift", requireUser, requireCompany(DISPATCH), async (c
 });
 
 // No crew_id (or null) means the visits with no crew, never every crew's at once.
-const routeDay = { date: isoDate, crew_id: uuid.nullish(), order: z.array(uuid).max(MAX_ROUTE_STOPS).optional() };
+const routeDay = { date: isoDate, crew_id: uuid.nullish(), order: z.array(uuid).max(MAX_ROUTE_STOPS).optional(), depart: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional() };
 
 /**
  * Organize route: a crew's day in the shortest order (or `order`, someone's own), each stop's time

@@ -117,8 +117,12 @@ export interface DayPlan {
   started: DayVisit[];
   milesBefore: number;
   milesAfter: number;
+  /** Estimated driving, in minutes, the way back to the shop included when routes end there. */
+  driveMin: number;
   /** Minutes after midnight. */
   finish: number;
+  /** When the crew leaves the shop (or starts today, after now), minutes after midnight. */
+  dayStart: number;
   workEnd: number;
   warnings: string[];
   changes: Array<{ id: string; route_order: number; starts_at: string | null; ends_at: string | null }>;
@@ -129,14 +133,15 @@ export interface DayPlan {
  * rest start from the last of those, after now. Without `order`, the shortest order; with it, that
  * order, with stops not in it fitted in. `keep` lists visits whose times stay put, like fixed ones.
  */
-export function planDay(visits: DayVisit[], company: CompanyClock, date: string, options: { now?: Date; order?: string[]; keep?: Set<string> } = {}): DayPlan {
+export function planDay(visits: DayVisit[], company: CompanyClock, date: string, options: { now?: Date; order?: string[]; keep?: Set<string>; depart?: string } = {}): DayPlan {
   const { tz, settings } = company;
   const s = scheduleSettings(settings);
   const now = options.now ?? new Date();
   const today = localDate(now, tz);
   if (date < today) throw new HttpError(400, "That day is over, so its route can't change.");
   const shop: LatLng | null = settings.depot?.lat != null ? { lat: settings.depot.lat, lng: settings.depot.lng } : null;
-  const workStart = toMinutes(settings.working_hours?.start, 7 * 60);
+  // When the crew leaves the shop: the time someone picked for this route, else the workday's start.
+  const workStart = toMinutes(options.depart ?? settings.working_hours?.start, toMinutes(settings.working_hours?.start, 7 * 60));
   const workEnd = toMinutes(settings.working_hours?.end, 18 * 60);
 
   const started = visits.filter((v) => STARTED.includes(v.status)).sort(currentOrder);
@@ -192,7 +197,7 @@ export function planDay(visits: DayVisit[], company: CompanyClock, date: string,
     .filter((p) => p.visit.route_order !== p.order || !sameTime(p.visit.starts_at, p.starts_at) || !sameTime(p.visit.ends_at, p.ends_at))
     .map((p) => ({ id: p.visit.id, route_order: p.order, starts_at: p.starts_at, ends_at: p.ends_at }));
 
-  return { date, times: s.routeTimes, shop, returnToShop: s.returnToShop, stops: planned, started, milesBefore: before.miles, milesAfter: plan.miles, finish: plan.finish, workEnd, warnings, changes };
+  return { date, times: s.routeTimes, shop, returnToShop: s.returnToShop, stops: planned, started, milesBefore: before.miles, milesAfter: plan.miles, driveMin: plan.driveMin, finish: plan.finish, dayStart, workEnd, warnings, changes };
 }
 
 export type Previous = Array<{ id: string; route_order: number | null; starts_at: string | null; ends_at: string | null }>;
@@ -349,6 +354,8 @@ export interface RouteDay {
   crew_id?: string | null;
   /** Someone's own order of the open stops; without it, the shortest. */
   order?: string[];
+  /** When the crew leaves the shop, "HH:MM" in the business's time; without it, the workday's start. */
+  depart?: string;
 }
 
 /**
@@ -361,7 +368,7 @@ export async function previewRoute(s: Scope, env: Env, body: RouteDay) {
   const company = await companyClock(s);
   const visits = await loadDay(s.db, s.companyId, crewId, body.date);
   await locateMissing(s.db, env, visits);
-  const day = planDay(visits, company, body.date, { order: body.order });
+  const day = planDay(visits, company, body.date, { order: body.order, depart: body.depart });
   const route = await dayRoute(s.db, s.companyId, crewId, body.date);
   const stop = (v: DayVisit) => ({
     id: v.id,
@@ -385,6 +392,9 @@ export async function previewRoute(s: Scope, env: Env, body: RouteDay) {
     organized_at: route?.organized_at ?? null,
     miles_before: miles(day.milesBefore),
     miles_after: miles(day.milesAfter),
+    drive_min: day.driveMin,
+    work_min: day.stops.reduce((sum, p) => sum + (p.planned.end - p.planned.start), 0),
+    depart: hhmm(day.dayStart),
     finish: day.stops.length ? clockLabel(day.finish, company.country) : null,
     late_finish: day.stops.length > 0 && day.finish > day.workEnd,
     changes: day.changes.length,
@@ -411,7 +421,7 @@ export async function saveRoute(s: Scope, body: RouteDay & { by_hand?: boolean }
   await mayRoute(s, crewId);
   const company = await companyClock(s);
   const visits = await loadDay(s.db, s.companyId, crewId, body.date);
-  const day = planDay(visits, company, body.date, { order: body.order });
+  const day = planDay(visits, company, body.date, { order: body.order, depart: body.depart });
   const previous = await saveDay(s.db, s.companyId, crewId, day, { byHand: Boolean(body.by_hand), userId: s.userId ?? null });
   return { saved: previous.length, previous, miles_before: miles(day.milesBefore), miles_after: miles(day.milesAfter), warnings: day.warnings };
 }

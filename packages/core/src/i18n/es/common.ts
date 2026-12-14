@@ -20,6 +20,7 @@ export default {
   "My jobs": "Mis trabajos",
   "My paperwork": "Mis documentos",
   "Schedule": "Agenda",
+  "Routes": "Rutas",
   "Team chat": "Chat del equipo",
   "Assistant": "Asistente",
   "Clients": "Clientes",

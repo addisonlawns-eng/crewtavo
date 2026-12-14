@@ -1992,6 +1992,23 @@ describe("a day's route", () => {
     expect([set.stops[0]!.planned.start, set.workEnd]).toEqual([8 * 60 + 30, 16 * 60]);
   });
 
+  it("leaves the shop at the time picked for the route, and says when that was and how long the driving takes", () => {
+    const at = (id: string, lat: number) => ({
+      id, title: "Weekly mow", kind: "job", status: "scheduled", starts_at: null, ends_at: null, route_order: null, time_fixed: false,
+      property: { id: `p-${id}`, line1: "12 Oak St", line2: null, city: "Waco", region: "TX", postal_code: null, country: "US", lat, lng: -97.15 },
+      job: { number: 1, visit_duration_min: 45, client: { display_name: "Pat Lee" } },
+    });
+    const company = { tz: "America/Chicago", settings: { depot: { lat: 31.5, lng: -97.15 }, working_hours: { start: "07:30", end: "17:00" } } };
+    const now = new Date("2026-12-14T15:00:00Z");
+    const usual = planDay([at("a", 31.55), at("b", 31.6)], company, "2026-12-15", { now });
+    expect(usual.dayStart).toBe(7 * 60 + 30);
+    const early = planDay([at("a", 31.55), at("b", 31.6)], company, "2026-12-15", { now, depart: "06:15" });
+    expect(early.dayStart).toBe(6 * 60 + 15);
+    expect(early.stops[0]!.planned.start).toBeLessThan(usual.stops[0]!.planned.start);
+    // There and back: more driving than either leg out.
+    expect(early.driveMin).toBeGreaterThan(early.stops.reduce((sum, p) => sum + p.planned.driveMin, 0));
+  });
+
   it("says its times the way the business's country keeps time, a US business's as it always did", () => {
     expect([clockLabel(15 * 60 + 40), clockLabel(15 * 60 + 40, "US"), clockLabel(9 * 60, "US"), clockLabel(0, null)]).toEqual(["3:40 pm", "3:40 pm", "9:00 am", "12:00 am"]);
     expect([clockLabel(15 * 60 + 40, "CA"), clockLabel(15 * 60 + 40, "AU"), clockLabel(15 * 60 + 40, "GB"), clockLabel(9 * 60 + 5, "GB")]).toEqual(["3:40 p.m.", "3:40 pm", "15:40", "09:05"]);

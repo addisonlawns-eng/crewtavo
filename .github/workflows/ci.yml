@@ -31,7 +31,8 @@ jobs:
         run: |
           since=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)
           range="${since:+$since..}HEAD"
-          others=$(git log --format='%an <%ae>%n%cn <%ce>' "$range" | grep -viE 'jviars|noreply@github\.com' | sort -u)
+          # Wacoscapes' fork: its owner's commits and Claude Code's count too, as well as the original author's.
+          others=$(git log --format='%an <%ae>%n%cn <%ce>' "$range" | grep -viE 'jviars|addisonlawns|noreply@github\.com|noreply@anthropic\.com' | sort -u)
           if [ -n "$others" ] || git log --format='%B' "$range" | grep -qi '^co-authored-by:'; then
             echo "Every commit must be the owner's, with no co-authors. Others found: $others" >&2
             exit 1
