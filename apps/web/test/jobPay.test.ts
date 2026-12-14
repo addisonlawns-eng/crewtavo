@@ -34,7 +34,7 @@ import {
   yearChoices,
   yearPaid,
   type PayLine, cutShortNote, overCounted } from "../src/features/subs/pay";
-import { owedFor, PAY_COLUMNS, payRows, pieceJobs, waitingFor, type PayPerson } from "../src/features/timesheets/payCsv";
+import { owedFor, PAY_COLUMNS, payParts, payRows, pieceJobs, waitingFor, type PayPerson } from "../src/features/timesheets/payCsv";
 
 const line = (extra: Partial<PayLine> = {}): PayLine => ({
   id: "l1", description: "Architectural shingles", basis: "per_unit", unit: "sq", quantity: 27, rate: 75, amount: 2025, pay_rate_id: "r1", sort: 1, ...extra,
@@ -362,8 +362,15 @@ describe("Timesheets → Pay's download", () => {
   it("has hourly, piece, commission and total pay columns", () => {
     expect(PAY_COLUMNS.map((c) => c.label)).toEqual(expect.arrayContaining(["Hourly pay at their rate", "Piece pay", "Commission", "Total pay"]));
     expect(payRows([person({ paid: { paid_amount: 394.8, method: "check", reference: "1042", paid_at: "2026-10-19T16:00:00Z" } })], (m) => (m === "check" ? "Check" : ""))).toEqual([
-      { person: "Cy", hours: "8.00", overtime: "0.00", breaks: "0.50", hourly: "160.00", piece: "234.80", commission: "0.00", amount: "394.80", mileage_distance: "0.0", mileage: "0.00", total: "394.80", paid: "394.80", method: "Check", reference: "1042", not_approved: "0.00", already_paid: "0.00" },
+      { person: "Cy", hours: "8.00", overtime: "0.00", breaks: "0.50", hourly: "160.00", piece: "234.80", commission: "0.00", p4p_revenue: "", p4p_efficiency: "", p4p: "0.00", amount: "394.80", mileage_distance: "0.0", mileage: "0.00", total: "394.80", paid: "394.80", method: "Check", reference: "1042", not_approved: "0.00", already_paid: "0.00" },
     ]);
+  });
+  it("has the pay for performance top-up, with the revenue it's from and their efficiency", () => {
+    const performance = { user_id: "cy", visits: 3, hours: 8, hourly_pay: 160, revenue: 720, earned: 237.6, top_up: 77.6, efficiency: 1.125, earned_hours: 9, weeks: [] };
+    const [row] = payRows([person({ piece_amount: 0, p4p_amount: 77.6, amount: 237.6, performance })], () => "");
+    expect(row).toMatchObject({ p4p_revenue: "720.00", p4p_efficiency: "113%", p4p: "77.60", amount: "237.60" });
+    expect(payParts({ hourly_amount: 160, piece_amount: 0, commission_amount: 0, p4p_amount: 77.6, mileage_amount: 0 })).toEqual([{ key: "hourly", value: 160 }, { key: "p4p", value: 77.6 }]);
+    expect(owedFor({ hours: 0, piece_amount: 0, p4p_amount: 10 })).toBe(true);
   });
   it("says which hours were paid with another period, so the file adds up as the screen does", () => {
     expect(PAY_COLUMNS.at(-1)).toEqual({ key: "already_paid", label: "Hours paid with another period" });

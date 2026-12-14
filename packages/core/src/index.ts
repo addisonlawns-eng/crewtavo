@@ -41,6 +41,7 @@ export * from "./marketing";
 export * from "./money";
 export * from "./notifications";
 export * from "./pay";
+export * from "./p4p";
 export * from "./phone";
 export * from "./elevation";
 export * from "./lawn";

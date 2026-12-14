@@ -22,10 +22,12 @@ CREATE TABLE public.pay_period_lines (
     mileage_distance numeric(10,1) DEFAULT 0 NOT NULL,
     mileage_rate numeric(8,4),
     mileage_amount numeric(12,2) DEFAULT 0 NOT NULL,
+    p4p_amount numeric(12,2) DEFAULT 0 NOT NULL,
     CONSTRAINT pay_period_lines_method_check CHECK ((method = ANY (ARRAY['direct_deposit'::text, 'check'::text, 'cash'::text, 'payroll_service'::text, 'other'::text]))),
     CONSTRAINT pay_period_lines_mileage_amount_check CHECK ((mileage_amount >= (0)::numeric)),
     CONSTRAINT pay_period_lines_mileage_distance_check CHECK ((mileage_distance >= (0)::numeric)),
     CONSTRAINT pay_period_lines_mileage_rate_check CHECK (((mileage_rate >= (0)::numeric) AND (mileage_rate <= (100)::numeric))),
+    CONSTRAINT pay_period_lines_p4p_amount_check CHECK ((p4p_amount >= (0)::numeric)),
     CONSTRAINT pay_period_lines_piece_amount_check CHECK ((piece_amount >= (0)::numeric)),
     CONSTRAINT pay_period_lines_reference_check CHECK ((length(reference) <= 200))
 );
@@ -37,6 +39,8 @@ COMMENT ON COLUMN public.pay_period_lines.marked_at IS 'When this line was last 
 COMMENT ON COLUMN public.pay_period_lines.commission_amount IS 'Their commission earned in the period (minus when more was taken back than earned). amount is hourly, piece pay and this together.';
 
 COMMENT ON COLUMN public.pay_period_lines.mileage_distance IS 'Their business trips in their own car in the period, paid back at mileage_rate: mileage_amount, on top of amount.';
+
+COMMENT ON COLUMN public.pay_period_lines.p4p_amount IS 'Their pay for performance top-up in the period: their share of the revenue of the work they finished, less their hourly pay, week by week (never below 0). amount is hourly, piece pay, commission and this together.';
 
 ALTER TABLE ONLY public.pay_period_lines
     ADD CONSTRAINT pay_period_lines_period_id_user_id_key UNIQUE (period_id, user_id);

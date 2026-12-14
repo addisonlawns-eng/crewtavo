@@ -14,12 +14,13 @@
  * assistants' pay tools both use these. Pay rates are read with the server's key, so who may ask (office and up
  * with job costs) is checked here.
  */
-import { addDays, breakPay, carriedMileage, localDate, mileageSettings, mondayOf, OFFICE, paySummary, periodMileage, zonedTimeToUtc, type CommissionEntry, type PayEntry, type Permission, type Role, type TripLike } from "@crewtavo/core";
+import { addDays, breakPay, carriedMileage, isUnpaidBreak, localDate, mileageSettings, mondayOf, OFFICE, p4pPay, p4pSettings, paySummary, periodMileage, visitValue, zonedTimeToUtc, type CommissionEntry, type P4PPerson, type PayEntry, type Permission, type Role, type TripLike } from "@crewtavo/core";
 import type { Env } from "../env";
 import { HttpError, must } from "../lib/http";
 import { adminClient, type Db } from "../lib/supabase";
 import { timeRates } from "./payRates";
 import { companyTimeZone, companyZone } from "./schedule";
+import { finishedWorkVisits } from "./scorecards";
 
 export interface PayScope {
   db: Db;
@@ -122,7 +123,7 @@ async function subSignIns(s: PayScope): Promise<Set<string>> {
 /** Subs are paid by the job, under Subs: their hours aren't payroll. */
 export const SUBS_NOT_PAYROLL = "Subs are paid by the job, under Subs, not with a pay period. Their hours on Timesheets are only for your records.";
 
-interface PeriodLine { user_id: string; hours: number; overtime_hours: number; break_hours: number; amount: number; paid_amount: number | null; piece_amount: number; commission_amount: number; mileage_distance: number; mileage_amount: number; method: string | null; reference: string | null; paid_at: string | null }
+interface PeriodLine { user_id: string; hours: number; overtime_hours: number; break_hours: number; amount: number; paid_amount: number | null; piece_amount: number; commission_amount: number; p4p_amount: number; mileage_distance: number; mileage_amount: number; method: string | null; reference: string | null; paid_at: string | null }
 
 /** The pay periods with a day between `from` and `to`, with their lines: this one and any that overlap it. */
 async function periodsTouching(s: PayScope, from: string, to: string) {
@@ -131,7 +132,7 @@ async function periodsTouching(s: PayScope, from: string, to: string) {
     const batch = must(
       await s.db
         .from("pay_periods")
-        .select("id, starts_on, ends_on, status, lines:pay_period_lines(user_id, hours, overtime_hours, break_hours, amount, paid_amount, piece_amount, commission_amount, mileage_distance, mileage_amount, method, reference, paid_at)")
+        .select("id, starts_on, ends_on, status, lines:pay_period_lines(user_id, hours, overtime_hours, break_hours, amount, paid_amount, piece_amount, commission_amount, p4p_amount, mileage_distance, mileage_amount, method, reference, paid_at)")
         .eq("company_id", s.companyId)
         .lte("starts_on", to)
         .gte("ends_on", from)
@@ -197,9 +198,9 @@ export async function payPeriodSummary(s: PayScope, from: string, to: string) {
   const end = zonedTimeToUtc(addDays(to, 1), "00:00", tz).toISOString();
   const subs = await subSignIns(s);
   const timeBetween = async (since: string, before: string) => {
-    const found: PayEntry[] = [];
+    const found: Array<PayEntry & { visit_id: string | null }> = [];
     for (let page = 0; page < 25; page++) {
-      const batch = must(await s.db.from("time_entries").select("id, user_id, started_at, ended_at, category, approved_at").eq("company_id", s.companyId).gte("started_at", since).lt("started_at", before).order("id").range(page * 1000, page * 1000 + 999));
+      const batch = must(await s.db.from("time_entries").select("id, user_id, visit_id, started_at, ended_at, category, approved_at").eq("company_id", s.companyId).gte("started_at", since).lt("started_at", before).order("id").range(page * 1000, page * 1000 + 999));
       found.push(...batch.filter((e) => !subs.has(e.user_id)));
       if (batch.length < 1000) break;
     }
@@ -233,7 +234,26 @@ export async function payPeriodSummary(s: PayScope, from: string, to: string) {
   const trips = mileageRate != null || period ? await periodTrips(s, from, to, period?.id ?? null) : [];
   const tripsCounted = (mileageRate != null ? trips : trips.filter((t) => t.pay_period_id)).filter((t) => !subs.has(t.user_id));
   const mileage = periodMileage(tripsCounted, from, to, period?.id ?? null);
+  // Pay for performance (p4p.ts), while the business pays it: each person's top-up over their hourly pay.
+  const p4pRule = p4pSettings(settings);
+  let p4p: P4PPerson[] = [];
+  if (p4pRule.enabled) {
+    const { visits } = await finishedWorkVisits(adminClient(s.env), s.companyId, start, end);
+    const weekOf = (at: string) => mondayOf(localDate(new Date(at), tz));
+    const pays = breakPay(settings);
+    const doneAt = new Map(visits.map((v) => [v.id, v.completed_at]));
+    p4p = p4pPay({
+      settings: p4pRule,
+      visits: visits.map((v) => ({ id: v.id, value: visitValue(v), week: weekOf(v.completed_at), people: v.people.filter((id) => !subs.has(id)) })),
+      // The same hours as their hourly pay: approved, paid and not paid with another period.
+      time: entries
+        .filter((e) => e.ended_at && e.approved_at && !isUnpaidBreak(e, pays) && !alreadyPaid(e))
+        .map((e) => ({ user_id: e.user_id, visit_id: e.visit_id, week: weekOf(e.started_at), hours: Math.max(0, (Date.parse(e.ended_at!) - Date.parse(e.started_at)) / 3_600_000), rate: rates[e.id] ?? 0 })),
+      settled: (userId, visitId) => subs.has(userId) || alreadyPaid({ user_id: userId, started_at: doneAt.get(visitId)! }),
+    });
+  }
   const summary = paySummary(entries, (e) => rates[e.id] ?? 0, nameOf, tz, breakPay(settings), piece, {
+    p4p: p4p.map((x) => ({ user_id: x.user_id, total: x.top_up })),
     alreadyPaid,
     paidLines: [...paid.values()],
     weekBefore,
@@ -251,8 +271,10 @@ export async function payPeriodSummary(s: PayScope, from: string, to: string) {
     mileage_rate: mileageRate,
     /** How much of the mileage was driven before the period: trips logged for days already paid. */
     mileage_carried: carriedMileage(tripsCounted, from, to, period?.id ?? null),
+    /** The business's pay for performance rule, or null while it doesn't pay it. */
+    p4p: p4pRule.enabled ? { percent: p4pRule.percent, billing_rate: p4pRule.billing_rate } : null,
     ...summary,
-    people: summary.people.map((p) => ({ ...p, piece: piece.filter((x) => x.user_id === p.user_id), commission: counted.filter((x) => x.user_id === p.user_id), paid: paid.get(p.user_id) ?? null })),
+    people: summary.people.map((p) => ({ ...p, performance: p4p.find((x) => x.user_id === p.user_id) ?? null, piece: piece.filter((x) => x.user_id === p.user_id), commission: counted.filter((x) => x.user_id === p.user_id), paid: paid.get(p.user_id) ?? null })),
   };
 }
 
@@ -272,7 +294,7 @@ export async function markPaid(s: PayScope, body: { from: string; to: string; us
     if (body.user_ids.some((id) => subs.has(id))) throw new HttpError(400, SUBS_NOT_PAYROLL);
   }
   const notMine = ownPayOut(s, body.user_ids);
-  const owed = (p: { hours: number; piece_amount: number; commission_amount: number; mileage_amount: number }) => p.hours > 0 || p.piece_amount > 0 || p.commission_amount !== 0 || p.mileage_amount > 0;
+  const owed = (p: { hours: number; piece_amount: number; commission_amount: number; p4p_amount: number; mileage_amount: number }) => p.hours > 0 || p.piece_amount > 0 || p.commission_amount !== 0 || p.p4p_amount > 0 || p.mileage_amount > 0;
   const named = summary.people.filter((p) => (body.user_ids ? body.user_ids.includes(p.user_id) : owed(p) && !(notMine && p.user_id === s.userId)));
   // A paid line is the record of a payment: marking again never writes over it.
   const people = named.filter((p) => !p.paid);
@@ -302,6 +324,7 @@ export async function markPaid(s: PayScope, body: { from: string; to: string; us
     amount: p.amount,
     piece_amount: p.piece_amount,
     commission_amount: p.commission_amount,
+    p4p_amount: p.p4p_amount,
     // Paid back on top of their pay, at the rate shown (the database checks both against its trips).
     mileage_distance: p.mileage_distance,
     mileage_rate: p.mileage_distance > 0 ? summary.mileage_rate : null,
@@ -321,7 +344,7 @@ export async function markPaid(s: PayScope, body: { from: string; to: string; us
   return {
     period_id: period.id,
     status: allPaid ? "paid" : "open",
-    paid: lines.map((l) => ({ user_id: l.user_id, name: people.find((p) => p.user_id === l.user_id)!.name, hours: l.hours, overtime_hours: l.overtime_hours, piece_amount: l.piece_amount, commission_amount: l.commission_amount, mileage_amount: l.mileage_amount, paid_amount: l.paid_amount })),
+    paid: lines.map((l) => ({ user_id: l.user_id, name: people.find((p) => p.user_id === l.user_id)!.name, hours: l.hours, overtime_hours: l.overtime_hours, piece_amount: l.piece_amount, commission_amount: l.commission_amount, p4p_amount: l.p4p_amount, mileage_amount: l.mileage_amount, paid_amount: l.paid_amount })),
   };
 }
 
@@ -344,7 +367,7 @@ export async function payHistory(s: PayScope, limit = 20) {
   const periods = must(
     await s.db
       .from("pay_periods")
-      .select("id, starts_on, ends_on, status, paid_at, notes, lines:pay_period_lines(user_id, hours, overtime_hours, amount, piece_amount, commission_amount, mileage_distance, mileage_amount, paid_amount, method, reference, paid_at)")
+      .select("id, starts_on, ends_on, status, paid_at, notes, lines:pay_period_lines(user_id, hours, overtime_hours, amount, piece_amount, commission_amount, p4p_amount, mileage_distance, mileage_amount, paid_amount, method, reference, paid_at)")
       .eq("company_id", s.companyId)
       .order("starts_on", { ascending: false })
       .limit(limit),
@@ -352,7 +375,7 @@ export async function payHistory(s: PayScope, limit = 20) {
   const nameOf = await names(s);
   // Only the people still marked paid: a mark taken back leaves nothing to show.
   return periods.flatMap((p) => {
-    const lines = (p.lines as Array<{ user_id: string; hours: number; overtime_hours: number; amount: number; piece_amount: number; commission_amount: number; paid_amount: number | null; method: string | null; reference: string | null; paid_at: string | null }>)
+    const lines = (p.lines as Array<{ user_id: string; hours: number; overtime_hours: number; amount: number; piece_amount: number; commission_amount: number; p4p_amount: number; paid_amount: number | null; method: string | null; reference: string | null; paid_at: string | null }>)
       .filter((l) => l.paid_at)
       .map((l) => ({ ...l, name: nameOf(l.user_id) }));
     return lines.length ? [{ ...p, lines, paid_total: Math.round(lines.reduce((sum, l) => sum + Number(l.paid_amount ?? 0), 0) * 100) / 100 }] : [];

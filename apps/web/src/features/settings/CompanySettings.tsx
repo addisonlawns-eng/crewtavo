@@ -7,6 +7,7 @@ import { FT_PER_M } from "@crewtavo/core/geo";
 import { GEOFENCE_MODE_HINTS, GEOFENCE_MODE_LABELS, GEOFENCE_NOTE, GEOFENCE_RADIUS, geofence, geofenceRadius, type GeofenceMode } from "@crewtavo/core/geofence";
 import { completesWhenVisitsDone } from "@crewtavo/core/jobBilling";
 import { distanceUnit, IRS_STANDARD_RATE } from "@crewtavo/core/mileage";
+import { breakEvenEfficiency, DEFAULT_P4P_PERCENT, p4pSettings } from "@crewtavo/core/p4p";
 import { countryTaxName, TAX_NAME_MAX, TAX_NUMBER_MAX, taxNumberLabel, taxPercent, taxRateFromPercent } from "@crewtavo/core/money";
 import { regionNeeded } from "@crewtavo/core/postcards";
 import { PRESETS } from "@crewtavo/core/presets";
@@ -92,6 +93,9 @@ export function CompanySettings() {
       // Empty: the IRS's standard rate (core mileage.ts), kept up to date with Crewtavo.
       mileage_reimburse: s.mileage?.reimburse === true ? "1" : "",
       mileage_rate: typeof s.mileage?.rate === "number" ? String(s.mileage.rate) : "",
+      p4p_enabled: p4pSettings(s).enabled ? "1" : "",
+      p4p_percent: String(p4pSettings(s).percent),
+      p4p_billing_rate: p4pSettings(s).billing_rate == null ? "" : String(p4pSettings(s).billing_rate),
       complete_jobs: completesWhenVisitsDone(s) ? "1" : "",
       minimum_charge: String(minimumCharge(s) ?? ""),
       late_fee: fee?.type ?? "off", late_fee_amount: fee ? String(fee.amount) : "", late_fee_days: String(fee?.grace_days ?? 7),
@@ -119,6 +123,10 @@ export function CompanySettings() {
       const mileageRate = v.mileage_rate.trim() === "" ? null : Number(v.mileage_rate);
       if (mileageRate !== null && !(mileageRate >= 0 && mileageRate <= 100)) throw new Error(`Enter the mileage rate a ${unit === "mi" ? "mile" : "kilometre"}, like 0.70.`);
       if (v.mileage_reimburse === "1" && mileageRate === null && unit === "km") throw new Error("Enter the rate you pay mileage back at a kilometre.");
+      const p4pPercent = v.p4p_percent.trim() === "" ? DEFAULT_P4P_PERCENT : Number(v.p4p_percent);
+      if (!(p4pPercent > 0 && p4pPercent <= 100)) throw new Error("Enter the share of revenue paid for performance, between 1 and 100%.");
+      const p4pBilling = v.p4p_billing_rate.trim() === "" ? null : Number(v.p4p_billing_rate);
+      if (p4pBilling !== null && !(p4pBilling > 0 && p4pBilling <= 10_000)) throw new Error("Enter what you charge an hour of labor, like 80, or leave it empty.");
       let lateFee: LateFee | null = null;
       if (v.late_fee === "flat" || v.late_fee === "percent") {
         const amount = Number(v.late_fee_amount);
@@ -163,6 +171,8 @@ export function CompanySettings() {
         // Business trips in people's own cars paid back with their pay (Timesheets → Pay; the database
         // checks a pay line against it, private.period_trips). No rate: the IRS's, for a business in miles.
         mileage: { reimburse: v.mileage_reimburse === "1", rate: mileageRate === null ? null : Math.round(mileageRate * 10_000) / 10_000 },
+        // Pay for performance on Timesheets → Pay (core p4p.ts): off unless chosen.
+        p4p: { enabled: v.p4p_enabled === "1", percent: Math.round(p4pPercent * 100) / 100, billing_rate: p4pBilling === null ? null : Math.round(p4pBilling * 100) / 100 },
         // Read by the database when a job's last visit is finished (private.completes_finished_jobs).
         jobs: { complete_when_visits_done: v.complete_jobs === "1" },
         // Both off unless set (the database adds the lines: 20261104000100 and 000200).
@@ -400,7 +410,38 @@ export function CompanySettings() {
             checked={f.mileage_reimburse === "1"}
             onChange={(on) => setF({ ...f, mileage_reimburse: on ? "1" : "" })}
           />
+          <SwitchRow
+            label="Pay for performance"
+            hint="Each person earns a share of the revenue of the visits they finish, split by the time each was clocked in on it. When that comes to more than their hourly pay for the week, Timesheets → Pay adds the difference. Their hourly pay is always the least they get."
+            checked={f.p4p_enabled === "1"}
+            onChange={(on) => setF({ ...f, p4p_enabled: on ? "1" : "" })}
+          />
         </div>
+        {f.p4p_enabled === "1" && (
+          <div className="set-grid">
+            <Field label="Share of revenue" hint="What each person earns of the revenue of the work they finish.">
+              <Suffix unit="%">
+                <DecimalInput className="input" inputMode="decimal" value={f.p4p_percent} onChange={(e) => setF({ ...f, p4p_percent: e.target.value.replace(/[^0-9.]/g, "") })} placeholder={String(DEFAULT_P4P_PERCENT)} />
+              </Suffix>
+            </Field>
+            <Field
+              label="What you charge an hour of labor"
+              optional
+              hint={(() => {
+                const percent = Number(f.p4p_percent || DEFAULT_P4P_PERCENT);
+                const billing = Number(f.p4p_billing_rate);
+                if (!(billing > 0)) return "For efficiency: how much of the time people were paid for was billed at this rate.";
+                const earns = (billing * percent) / 100;
+                const even = breakEvenEfficiency(20, { percent, billing_rate: billing });
+                return `At 100% efficiency someone earns ${earns.toFixed(2)} ${f.currency} an hour. On ${(20).toFixed(2)} an hour, they earn more than their hourly pay from ${Math.round((even ?? 0) * 100)}% efficiency.`;
+              })()}
+            >
+              <Suffix unit={`${f.currency} / h`}>
+                <DecimalInput className="input" inputMode="decimal" value={f.p4p_billing_rate} onChange={(e) => setF({ ...f, p4p_billing_rate: e.target.value.replace(/[^0-9.]/g, "") })} placeholder="80" />
+              </Suffix>
+            </Field>
+          </div>
+        )}
         {f.mileage_reimburse === "1" && (
           <div className="set-grid">
             <Field

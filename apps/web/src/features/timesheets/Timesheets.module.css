@@ -7,7 +7,7 @@
 
 /* The colors the three tabs draw with, in both themes. Teal visits, pale teal assessments, amber
    driving and own cars, slate shop time and trucks, grey other work; pay hourly teal, piece pale teal,
-   commission violet, mileage amber. */
+   commission violet, pay for performance green, mileage amber. */
 .page {
   --ts-visit: var(--job);
   --ts-assess: #7fcfbf;
@@ -19,6 +19,7 @@
   --ts-hourly: var(--job);
   --ts-piece: var(--ts-assess);
   --ts-commission: var(--quote);
+  --ts-p4p: var(--dot-good);
   --ts-miles: var(--ts-drive);
   --ts-over: var(--ts-drive);
   --ts-amber-text: #8a5a00;

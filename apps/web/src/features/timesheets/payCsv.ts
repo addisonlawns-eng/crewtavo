@@ -1,11 +1,13 @@
 /**
  * Timesheets → Pay's download: one row per person with hours, hourly pay, piece pay (job pay done in
- * the period, per square, per job or per day), commission and all of it together, the mileage paid
+ * the period, per square, per job or per day), commission, the pay for performance top-up (with the
+ * revenue it's from and their efficiency) and all of it together, the mileage paid
  * back with it (business trips in their own cars, where the business pays mileage back), and how they
  * were paid. Also what each person's pay is made of, as the People table draws it (payParts). Kept
  * apart from the screen so it's tested on its own (test/jobPay.test.ts).
  */
 import type { CommissionEntry } from "@crewtavo/core/commissions";
+import type { P4PPerson } from "@crewtavo/core/p4p";
 
 export interface PayPerson {
   user_id: string;
@@ -17,6 +19,10 @@ export interface PayPerson {
   piece_amount: number;
   /** Commission earned in the period, minus what was taken back (commissions.ts). */
   commission_amount: number;
+  /** Their pay for performance top-up over their hourly pay (p4p.ts), while the business pays it. */
+  p4p_amount?: number;
+  /** How their pay for performance was worked out, while the business pays it. */
+  performance?: P4PPerson | null;
   amount: number;
   /** Business trips in their own car the period pays back, and what that comes to (not wages). */
   mileage_distance?: number;
@@ -41,6 +47,9 @@ export const PAY_COLUMNS = [
   { key: "hourly", label: "Hourly pay at their rate" },
   { key: "piece", label: "Piece pay" },
   { key: "commission", label: "Commission" },
+  { key: "p4p_revenue", label: "Revenue finished (P4P)" },
+  { key: "p4p_efficiency", label: "Efficiency (P4P)" },
+  { key: "p4p", label: "Pay for performance top-up" },
   { key: "amount", label: "Total pay" },
   { key: "mileage_distance", label: "Business distance paid back" },
   { key: "mileage", label: "Mileage paid back" },
@@ -61,6 +70,9 @@ export function payRows(people: readonly PayPerson[], methodLabel: (m: string | 
     hourly: p.hourly_amount.toFixed(2),
     piece: p.piece_amount.toFixed(2),
     commission: (p.commission_amount ?? 0).toFixed(2),
+    p4p_revenue: p.performance ? p.performance.revenue.toFixed(2) : "",
+    p4p_efficiency: p.performance?.efficiency != null ? `${Math.round(p.performance.efficiency * 100)}%` : "",
+    p4p: (p.p4p_amount ?? 0).toFixed(2),
     amount: p.amount.toFixed(2),
     mileage_distance: (p.mileage_distance ?? 0).toFixed(1),
     mileage: (p.mileage_amount ?? 0).toFixed(2),
@@ -76,9 +88,9 @@ export function payRows(people: readonly PayPerson[], methodLabel: (m: string | 
 /** Their pay and the mileage paid back with it. */
 export const totalOf = (p: Pick<PayPerson, "amount" | "total">) => p.total ?? p.amount;
 
-/** Someone with hours, piece pay, commission or mileage still owed in the period: what marking it paid covers. */
-export const owedFor = (p: Pick<PayPerson, "hours" | "piece_amount" | "mileage_amount"> & { commission_amount?: number }) =>
-  p.hours > 0 || p.piece_amount > 0 || (p.commission_amount ?? 0) !== 0 || (p.mileage_amount ?? 0) > 0;
+/** Someone with hours, piece pay, commission, pay for performance or mileage still owed in the period: what marking it paid covers. */
+export const owedFor = (p: Pick<PayPerson, "hours" | "piece_amount" | "mileage_amount" | "p4p_amount"> & { commission_amount?: number }) =>
+  p.hours > 0 || p.piece_amount > 0 || (p.commission_amount ?? 0) !== 0 || (p.p4p_amount ?? 0) > 0 || (p.mileage_amount ?? 0) > 0;
 
 /**
  * Of the people being marked paid, who still has time that isn't approved or a clock running (the
@@ -91,12 +103,13 @@ export const pieceJobs = (p: Pick<PayPerson, "piece">, money: (n: number) => str
   p.piece.map((x) => `${x.job_number ? `Job #${x.job_number} ` : ""}${x.job_title}, ${money(x.total)}`).join(" · ");
 
 /** The parts of someone's pay the People table draws, in its order: only the ones that come to something. */
-export type PayPart = "hourly" | "piece" | "commission" | "mileage";
-export function payParts(p: Pick<PayPerson, "hourly_amount" | "piece_amount" | "commission_amount" | "mileage_amount">): Array<{ key: PayPart; value: number }> {
+export type PayPart = "hourly" | "piece" | "commission" | "p4p" | "mileage";
+export function payParts(p: Pick<PayPerson, "hourly_amount" | "piece_amount" | "commission_amount" | "p4p_amount" | "mileage_amount">): Array<{ key: PayPart; value: number }> {
   const parts: Array<{ key: PayPart; value: number }> = [
     { key: "hourly", value: p.hourly_amount },
     { key: "piece", value: p.piece_amount },
     { key: "commission", value: p.commission_amount ?? 0 },
+    { key: "p4p", value: p.p4p_amount ?? 0 },
     { key: "mileage", value: p.mileage_amount ?? 0 },
   ];
   return parts.filter((x) => x.value > 0);

@@ -84,6 +84,54 @@ export interface ScorecardReport {
 
 const NO_MONEY = { revenue: 0, avg_ticket: null, revenue_per_hour: null, won_value: 0 } as const;
 
+/**
+ * The work visits finished between `start` and `end` (instants), with the people on each (its own,
+ * else its crew's) and what's needed for its value (core visitValue). Read with the server's key,
+ * limited to the company. Scorecards and pay for performance (services/p4p.ts) both count these.
+ */
+export async function finishedWorkVisits(admin: Db, companyId: string, start: string, end: string) {
+  const [rows, crews] = await Promise.all([
+    every((f, t) =>
+      admin
+        .from("visits")
+        .select("id, title, job_id, property_id, price, starts_at, scheduled_on, completed_at, crew_id, job:jobs(kind, title, property_id, client:clients(display_name), financials:job_financials(contract_total), lines:job_line_items(quantity, unit_price, discount_billing, service_id))")
+        .eq("company_id", companyId)
+        .eq("kind", "job")
+        .eq("status", "completed")
+        .gte("completed_at", start)
+        .lt("completed_at", end)
+        .order("id")
+        .range(f, t),
+    ),
+    every((f, t) => admin.from("crew_members").select("crew_id, user_id").eq("company_id", companyId).order("crew_id").order("user_id").range(f, t)),
+  ]);
+  const visitIds = rows.map((v) => v.id);
+  const oneOffJobs = [...new Set(rows.flatMap((v) => (v.job_id && v.job?.kind === "one_off" && (v.price === null || v.price === undefined) ? [v.job_id] : [])))];
+  const [assignees, jobVisits] = await Promise.all([
+    inChunks(visitIds, async (ids) => must(await admin.from("visit_assignees").select("visit_id, user_id").in("visit_id", ids)) ?? []),
+    inChunks(oneOffJobs, async (ids) => must(await admin.from("visits").select("job_id").in("job_id", ids).eq("kind", "job").neq("status", "cancelled")) ?? []),
+  ]);
+  const own = new Map<string, string[]>();
+  for (const a of assignees) own.set(a.visit_id, [...(own.get(a.visit_id) ?? []), a.user_id]);
+  const crewOf = new Map<string, string[]>();
+  for (const m of crews) crewOf.set(m.crew_id, [...(crewOf.get(m.crew_id) ?? []), m.user_id]);
+  const perJob = new Map<string, number>();
+  for (const v of jobVisits) if (v.job_id) perJob.set(v.job_id, (perJob.get(v.job_id) ?? 0) + 1);
+  const visits: ScoreVisit[] = rows.map((v) => ({
+    id: v.id,
+    job_id: v.job_id,
+    property_id: v.property_id,
+    price: v.price,
+    starts_at: v.starts_at,
+    completed_at: v.completed_at!,
+    people: own.get(v.id) ?? (v.crew_id ? (crewOf.get(v.crew_id) ?? []) : []),
+    job: v.job
+      ? { kind: v.job.kind, title: v.job.title, property_id: v.job.property_id, contract_total: v.job.financials?.contract_total ?? null, lines: v.job.lines ?? [], visit_count: (v.job_id && perJob.get(v.job_id)) || 1 }
+      : null,
+  }));
+  return { rows, visits };
+}
+
 export async function scorecardReport(s: ScorecardScope, q: ScorecardQuery): Promise<ScorecardReport> {
   const access = scorecardAccess(s.role, s.permissions);
   if (!access) throw new HttpError(403, "You don't have permission to do that. Ask an admin if you need it.");
@@ -107,19 +155,8 @@ export async function scorecardReport(s: ScorecardScope, q: ScorecardQuery): Pro
   const empty: ScorecardReport = { period, callback_days: days, arrival_window_min: window, team_view: access.team && !one, money: access.money, members, people: [], team: null, visits: {} };
   if (!one && !access.team) return empty;
 
-  const [visitRows, laterRows, timeRows, quotes, reviews, crews] = await Promise.all([
-    every((f, t) =>
-      s.admin
-        .from("visits")
-        .select("id, title, job_id, property_id, price, starts_at, scheduled_on, completed_at, crew_id, job:jobs(kind, title, property_id, client:clients(display_name), financials:job_financials(contract_total), lines:job_line_items(quantity, unit_price, discount_billing, service_id))")
-        .eq("company_id", s.companyId)
-        .eq("kind", "job")
-        .eq("status", "completed")
-        .gte("completed_at", period.start)
-        .lt("completed_at", period.end)
-        .order("id")
-        .range(f, t),
-    ),
+  const [{ rows: visitRows, visits }, laterRows, timeRows, quotes, reviews] = await Promise.all([
+    finishedWorkVisits(s.admin, s.companyId, period.start, period.end),
     // Visits booked from the range's start until the window's end after it: callbacks, maybe.
     every((f, t) =>
       s.admin
@@ -136,34 +173,8 @@ export async function scorecardReport(s: ScorecardScope, q: ScorecardQuery): Pro
     every((f, t) => s.admin.from("time_entries").select("id, user_id, visit_id, category, started_at, ended_at").eq("company_id", s.companyId).gte("started_at", period.start).lt("started_at", period.end).order("id").range(f, t)),
     every((f, t) => s.admin.from("quotes").select("id, status, total, salesperson_id, created_by").eq("company_id", s.companyId).eq("is_template", false).gte("sent_at", period.start).lt("sent_at", period.end).order("id").range(f, t)),
     every((f, t) => s.admin.from("reviews").select("id, comment, rating, reviewer_name, posted_at").eq("company_id", s.companyId).is("deleted_at", null).gte("posted_at", period.start).lt("posted_at", period.end).order("id").range(f, t)),
-    every((f, t) => s.admin.from("crew_members").select("crew_id, user_id").eq("company_id", s.companyId).order("crew_id").order("user_id").range(f, t)),
   ]);
 
-  const visitIds = visitRows.map((v) => v.id);
-  const oneOffJobs = [...new Set(visitRows.flatMap((v) => (v.job_id && v.job?.kind === "one_off" && (v.price === null || v.price === undefined) ? [v.job_id] : [])))];
-  const [assignees, jobVisits] = await Promise.all([
-    inChunks(visitIds, async (ids) => must(await s.admin.from("visit_assignees").select("visit_id, user_id").in("visit_id", ids)) ?? []),
-    inChunks(oneOffJobs, async (ids) => must(await s.admin.from("visits").select("job_id").in("job_id", ids).eq("kind", "job").neq("status", "cancelled")) ?? []),
-  ]);
-  const own = new Map<string, string[]>();
-  for (const a of assignees) own.set(a.visit_id, [...(own.get(a.visit_id) ?? []), a.user_id]);
-  const crewOf = new Map<string, string[]>();
-  for (const m of crews) crewOf.set(m.crew_id, [...(crewOf.get(m.crew_id) ?? []), m.user_id]);
-  const perJob = new Map<string, number>();
-  for (const v of jobVisits) if (v.job_id) perJob.set(v.job_id, (perJob.get(v.job_id) ?? 0) + 1);
-
-  const visits: ScoreVisit[] = visitRows.map((v) => ({
-    id: v.id,
-    job_id: v.job_id,
-    property_id: v.property_id,
-    price: v.price,
-    starts_at: v.starts_at,
-    completed_at: v.completed_at!,
-    people: own.get(v.id) ?? (v.crew_id ? (crewOf.get(v.crew_id) ?? []) : []),
-    job: v.job
-      ? { kind: v.job.kind, title: v.job.title, property_id: v.job.property_id, contract_total: v.job.financials?.contract_total ?? null, lines: v.job.lines ?? [], visit_count: (v.job_id && perJob.get(v.job_id)) || 1 }
-      : null,
-  }));
   const later: LaterVisit[] = laterRows.map((l) => ({ id: l.id, job_id: l.job_id, property_id: l.property_id, created_at: l.created_at, job: l.job ? { kind: l.job.kind, title: l.job.title, property_id: l.job.property_id, lines: l.job.lines ?? [] } : null }));
   const pay = breakPay(company.settings);
   const now = new Date().toISOString();
