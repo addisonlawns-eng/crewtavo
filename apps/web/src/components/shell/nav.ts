@@ -35,6 +35,7 @@ export const NAV_GROUPS: NavItem[][] = [
     { to: "/field/jobs", label: msg("My jobs"), icon: "job", only: ["subcontractor"], keywords: "offers accept decline take turn down price owed paid 1099 total" },
     { to: "/field/paperwork", label: msg("My paperwork"), icon: "file", only: ["subcontractor"], keywords: "w-9 w9 insurance certificate liability workers comp upload send" },
     { to: "/schedule", label: msg("Schedule"), icon: "calendar", go: "S", keywords: "calendar visits appointments dispatch route crews tasks" },
+    { to: "/routes", label: msg("Routes"), icon: "navigation", roles: ["admin", "office", "estimator", "crew_lead"], go: "O", keywords: "route routing optimize drive order stops map miles dispatch crews day" },
     { to: "/chat", label: msg("Team chat"), icon: "chat", feature: "team_chat", go: "T", keywords: "chat channels messages talk team crew announcements" },
     { to: "/assistant", label: msg("Assistant"), icon: "sparkle", keywords: "ai chat claude chatgpt ask assistant help me", ai: true },
   ],

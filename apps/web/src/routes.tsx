@@ -25,6 +25,7 @@ type Loader = () => Promise<Record<string, unknown>>;
 const screens = {
   home: loadable(() => import("@/features/home/HomePage")),
   schedule: () => import("@/features/schedule/SchedulePage"),
+  routes: () => import("@/features/routes/RoutesPage"),
   settings: () => import("@/features/settings/SettingsPage"),
   booking: () => import("@/features/booking/BookingAdminPage"),
   pipeline: () => import("@/features/pipeline/PipelinePage"),
@@ -103,6 +104,7 @@ const measure = () => import("@/features/measure/MeasurePage");
 const reachedFrom = {
   home: ["/"],
   schedule: ["/schedule"],
+  routes: ["/routes"],
   settings: ["/settings"],
   booking: ["/booking"],
   pipeline: ["/pipeline"],
@@ -291,6 +293,7 @@ export const routes: RouteObject[] = [
         children: [
           { index: true, element: <Home /> },
           { path: "schedule", ...page(screens.schedule, "SchedulePage") },
+          { path: "routes", ...page(screens.routes, "RoutesPage") },
           { path: "settings", ...page(screens.settings, "SettingsPage") },
           { path: "booking", ...page(screens.booking, "BookingAdminPage") },
           { path: "pipeline", ...page(screens.pipeline, "PipelinePage") },
