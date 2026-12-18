@@ -420,6 +420,38 @@ describe("piece pay in pay periods", () => {
     expect(body.people[1].piece).toEqual([{ id: "jp2", user_id: DEE, job_id: JOB, job_number: 12, job_title: "New roof", total: 100, status: "done", earned_on: "2026-10-16" }]);
   });
 
+  it("adds pay for performance where a third of the revenue someone finished beats their hourly pay, and records it when marked paid", async () => {
+    // Cy: 8 hours at $20 ($160) on a $720 visit, 33% of which is $237.60: $77.60 over his hourly pay.
+    const tables = period({
+      time_entries: [{ id: "t1", company_id: CO, user_id: CREW, visit_id: VISIT, started_at: "2026-10-13T12:00:00Z", ended_at: "2026-10-13T20:00:00Z", category: "visit", approved_at: "2026-10-14T00:00:00Z", labor_rate: 20 }],
+      visits: [{ id: VISIT, company_id: CO, kind: "job", status: "completed", title: "Weekly mow", job_id: null, property_id: null, price: 720, starts_at: null, scheduled_on: "2026-10-13", completed_at: "2026-10-13T20:00:00Z", crew_id: null, job: null }],
+      visit_assignees: [{ company_id: CO, visit_id: VISIT, user_id: CREW }],
+      crew_members: [],
+      pay_periods: [],
+      pay_period_lines: [],
+    });
+    const { calls } = serve({ tables, rpc: { company_settings: () => ({ p4p: { enabled: true, percent: 33, billing_rate: 80 } }) } });
+    const body = await (await as(PAYROLL, "/pay/summary?from=2026-10-12&to=2026-10-18")).json();
+    expect(body.p4p).toEqual({ percent: 33, billing_rate: 80 });
+    const cy = body.people.find((p: Record<string, unknown>) => p.user_id === CREW);
+    expect(cy).toMatchObject({ hourly_amount: 160, p4p_amount: 77.6, piece_amount: 234.8, amount: 472.4 });
+    expect(cy.performance).toMatchObject({ revenue: 720, earned: 237.6, top_up: 77.6, earned_hours: 9 });
+    expect(cy.performance.efficiency).toBeCloseTo(1.125);
+    expect(body.p4p_amount).toBe(77.6);
+
+    expect((await as(PAYROLL, "/pay/mark-paid", { method: "POST", body: { from: "2026-10-12", to: "2026-10-18", method: "check" } })).status).toBe(200);
+    const lines = calls.find((c) => c.path === "pay_period_lines" && c.method === "POST")!.body as Row[];
+    expect(lines.find((l) => l.user_id === CREW)).toMatchObject({ amount: 472.4, p4p_amount: 77.6, paid_amount: 472.4 });
+  });
+
+  it("leaves pay for performance out while the business doesn't pay it", async () => {
+    serve({ tables: period({ visits: [{ id: VISIT, company_id: CO, kind: "job", status: "completed", price: 720, completed_at: "2026-10-13T20:00:00Z", job: null }], visit_assignees: [{ visit_id: VISIT, user_id: CREW }] }) });
+    const body = await (await as(PAYROLL, "/pay/summary?from=2026-10-12&to=2026-10-18")).json();
+    expect(body.p4p).toBeNull();
+    expect(body.p4p_amount).toBe(0);
+    expect(body.people.every((p: Record<string, unknown>) => p.performance === null && p.p4p_amount === 0)).toBe(true);
+  });
+
   it("marks the period paid with the piece pay on each line (the database marks that pay paid)", async () => {
     const world: World = { tables: period({ pay_periods: [], pay_period_lines: [] }) };
     const { calls } = serve(world);

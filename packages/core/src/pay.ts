@@ -40,16 +40,16 @@ export interface PayEntry { id: string; user_id: string; started_at: string; end
 /** A team member's job pay in a period (per square, per job, per day): done and earned on a day in it, or paid with it. */
 export interface PiecePay { user_id: string; total: number | string }
 
-/** With piece pay in a period: overtime on it is the payroll service's to work out. */
+/** With piece pay or pay for performance in a period: overtime on it is the payroll service's to work out. */
 export const PIECE_OVERTIME_NOTE =
-  "Hours over 40 in a week are flagged for your payroll service. With piece pay, overtime is worked out from total pay and hours, which your payroll service does.";
+  "Hours over 40 in a week are flagged for your payroll service. With piece pay or pay for performance, overtime is worked out from total pay and hours, which your payroll service does.";
 
 /** Said under every pay period: the hours over 40 are the federal weekly rule only. */
 export const STATE_OVERTIME_NOTE =
   "State daily overtime isn't worked out. Where your state has daily overtime, or premiums for missed meal and rest breaks, your payroll service works those out from the hours.";
 
 /** What someone was marked paid for a period, as it was recorded then (their pay_period_lines row). */
-export interface PaidLine { user_id: string; hours: number | string; overtime_hours: number | string; break_hours: number | string; amount: number | string; piece_amount: number | string; commission_amount?: number | string | null; mileage_distance?: number | string; mileage_amount?: number | string }
+export interface PaidLine { user_id: string; hours: number | string; overtime_hours: number | string; break_hours: number | string; amount: number | string; piece_amount: number | string; commission_amount?: number | string | null; p4p_amount?: number | string | null; mileage_distance?: number | string; mileage_amount?: number | string }
 
 export interface PayOptions {
   /**
@@ -76,6 +76,11 @@ export interface PayOptions {
    */
   mileage?: ReadonlyMap<string, number>;
   mileageRate?: number | null;
+  /**
+   * Each person's pay for performance top-up in the period (p4p.ts): what the share of the revenue
+   * they finished came to over their hourly pay, week by week. Wages, on top of their hourly pay.
+   */
+  p4p?: readonly PiecePay[];
 }
 
 /** A week's overtime starts after this many approved hours. */
@@ -102,14 +107,15 @@ export const OVERTIME_AFTER_HOURS = 40;
  */
 export function paySummary(entries: readonly PayEntry[], rateOf: (entry: PayEntry) => number, nameOf: (userId: string) => string, timeZone: string, breaks: BreakPay, piece: readonly PiecePay[] = [], options: PayOptions = {}) {
   const h = (ms: number) => ms / 3_600_000;
-  const people = new Map<string, { user_id: string; name: string; hours: number; break_hours: number; overtime_hours: number; amount: number; piece: number; commission: number; mileage: number; unapproved_hours: number; running: boolean; already_paid_hours: number; already_paid_amount: number; worked: Array<{ week: string; at: number; hours: number; owed: boolean }> }>();
+  const people = new Map<string, { user_id: string; name: string; hours: number; break_hours: number; overtime_hours: number; amount: number; piece: number; commission: number; p4p: number; mileage: number; unapproved_hours: number; running: boolean; already_paid_hours: number; already_paid_amount: number; worked: Array<{ week: string; at: number; hours: number; owed: boolean }> }>();
   const rowOf = (userId: string) => {
-    const row = people.get(userId) ?? { user_id: userId, name: nameOf(userId), hours: 0, break_hours: 0, overtime_hours: 0, amount: 0, piece: 0, commission: 0, mileage: 0, unapproved_hours: 0, running: false, already_paid_hours: 0, already_paid_amount: 0, worked: [] };
+    const row = people.get(userId) ?? { user_id: userId, name: nameOf(userId), hours: 0, break_hours: 0, overtime_hours: 0, amount: 0, piece: 0, commission: 0, p4p: 0, mileage: 0, unapproved_hours: 0, running: false, already_paid_hours: 0, already_paid_amount: 0, worked: [] };
     people.set(userId, row);
     return row;
   };
   for (const p of piece) rowOf(p.user_id).piece += Number(p.total);
   for (const c of options.commission ?? []) rowOf(c.user_id).commission += Number(c.total);
+  for (const x of options.p4p ?? []) if (Number(x.total) > 0) rowOf(x.user_id).p4p += Number(x.total);
   for (const [userId, distance] of options.mileage ?? []) if (distance > 0) rowOf(userId).mileage += distance;
   const paidHere = new Map((options.paidLines ?? []).map((l) => [l.user_id, l]));
   for (const id of paidHere.keys()) rowOf(id);
@@ -161,10 +167,10 @@ export function paySummary(entries: readonly PayEntry[], rateOf: (entry: PayEntr
     return over;
   };
   const round = (n: number) => Math.round(n * 100) / 100;
-  const lines = [...people.values()].map(({ worked: spans, piece: pieceAmount, commission, mileage, ...p }) => {
+  const lines = [...people.values()].map(({ worked: spans, piece: pieceAmount, commission, p4p, mileage, ...p }) => {
     const mileageDistance = Math.round(mileage * 10) / 10;
     const mileageAmount = round(mileageDistance * (options.mileageRate ?? 0));
-    const amount = round(round(p.amount) + round(pieceAmount) + round(commission));
+    const amount = round(round(p.amount) + round(pieceAmount) + round(commission) + round(p4p));
     const line = {
       ...p,
       hours: round(p.hours),
@@ -173,6 +179,7 @@ export function paySummary(entries: readonly PayEntry[], rateOf: (entry: PayEntr
       hourly_amount: round(p.amount),
       piece_amount: round(pieceAmount),
       commission_amount: round(commission),
+      p4p_amount: round(p4p),
       amount,
       mileage_distance: mileageDistance,
       mileage_amount: mileageAmount,
@@ -191,9 +198,10 @@ export function paySummary(entries: readonly PayEntry[], rateOf: (entry: PayEntr
       hours: Number(paid.hours),
       break_hours: Number(paid.break_hours),
       overtime_hours: Number(paid.overtime_hours),
-      hourly_amount: round(Number(paid.amount) - Number(paid.piece_amount) - Number(paid.commission_amount ?? 0)),
+      hourly_amount: round(Number(paid.amount) - Number(paid.piece_amount) - Number(paid.commission_amount ?? 0) - Number(paid.p4p_amount ?? 0)),
       piece_amount: Number(paid.piece_amount),
       commission_amount: Number(paid.commission_amount ?? 0),
+      p4p_amount: Number(paid.p4p_amount ?? 0),
       amount: Number(paid.amount),
       mileage_distance: Number(paid.mileage_distance ?? 0),
       mileage_amount: Number(paid.mileage_amount ?? 0),
@@ -203,12 +211,14 @@ export function paySummary(entries: readonly PayEntry[], rateOf: (entry: PayEntr
     };
   });
   const pieceAmount = round(lines.reduce((s, l) => s + l.piece_amount, 0));
+  const p4pAmount = round(lines.reduce((s, l) => s + l.p4p_amount, 0));
   return {
     people: lines.sort((a, b) => a.name.localeCompare(b.name)),
     hours: round(lines.reduce((s, l) => s + l.hours, 0)),
     hourly_amount: round(lines.reduce((s, l) => s + l.hourly_amount, 0)),
     piece_amount: pieceAmount,
     commission_amount: round(lines.reduce((s, l) => s + l.commission_amount, 0)),
+    p4p_amount: p4pAmount,
     amount: round(lines.reduce((s, l) => s + l.amount, 0)),
     mileage_distance: Math.round(lines.reduce((s, l) => s + l.mileage_distance, 0) * 10) / 10,
     mileage_amount: round(lines.reduce((s, l) => s + l.mileage_amount, 0)),
@@ -220,6 +230,6 @@ export function paySummary(entries: readonly PayEntry[], rateOf: (entry: PayEntr
     already_paid_amount: round(lines.reduce((s, l) => s + l.already_paid_amount, 0)),
     running_clocks: lines.filter((l) => l.running).length,
     /** PIECE_OVERTIME_NOTE when anyone has piece pay in the period. */
-    overtime_note: pieceAmount > 0 ? PIECE_OVERTIME_NOTE : null,
+    overtime_note: pieceAmount > 0 || p4pAmount > 0 ? PIECE_OVERTIME_NOTE : null,
   };
 }

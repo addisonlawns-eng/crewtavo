@@ -4,7 +4,8 @@
  * table of each person: approved hours with the hours over 40 in a week marked (counted for the
  * payroll service; breaks aren't paid), and what their pay is made of, hourly, piece pay (per square,
  * per job or per day, from work done on jobs in it), commission (with each person's statement, and
- * the rates: Commissions.tsx) and the mileage paid back with it (business trips in their own cars,
+ * the rates: Commissions.tsx), pay for performance (their share of the revenue they finished, paid
+ * where it comes to more than their hourly pay: core p4p.ts) and the mileage paid back with it (business trips in their own cars,
  * where the business pays mileage back: Settings → Company → Time clock), each drawn only where it
  * comes to something. Then marking them paid once the business has paid them through its own payroll
  * or bank, and the periods paid before. Crewtavo moves no money. The same work as AI assistants' pay
@@ -43,7 +44,7 @@ import { Select } from "@/components/ui/Select";
 import { CommissionRates, CommissionStatement } from "./Commissions";
 
 type PersonPay = PayPerson;
-interface Summary { from: string; to: string; period_id: string | null; status: string; people: PersonPay[]; hours: number; hourly_amount: number; piece_amount: number; commission_amount?: number; amount: number; mileage_distance?: number; mileage_amount?: number; mileage_rate?: number | null; mileage_carried?: number; total?: number; overtime_hours: number; overtime_note: string | null; unapproved_hours: number; running_clocks: number }
+interface Summary { from: string; to: string; period_id: string | null; status: string; people: PersonPay[]; hours: number; hourly_amount: number; piece_amount: number; commission_amount?: number; p4p_amount?: number; p4p?: { percent: number; billing_rate: number | null } | null; amount: number; mileage_distance?: number; mileage_amount?: number; mileage_rate?: number | null; mileage_carried?: number; total?: number; overtime_hours: number; overtime_note: string | null; unapproved_hours: number; running_clocks: number }
 interface Period { id: string; starts_on: string; ends_on: string; status: string; paid_at?: string | null; paid_total: number; lines: Array<{ user_id: string; name: string; paid_at?: string | null }> }
 
 /** How the company pays breaks (Settings → Company), as the note under a period says it. */
@@ -68,9 +69,19 @@ const PARTS: Record<PayPart, { color: string; key: string; words: string; money:
   hourly: { color: "var(--ts-hourly)", key: "Hourly", words: "hourly", money: formatMoney },
   piece: { color: "var(--ts-piece)", key: "Piece pay", words: "piece pay", money: formatMoney },
   commission: { color: "var(--ts-commission)", key: "Commission", words: "commission", money: formatMoney },
+  p4p: { color: "var(--ts-p4p)", key: "Pay for performance", words: "pay for performance", money: formatMoney },
   mileage: { color: "var(--ts-miles)", key: "Mileage", words: "mileage", money: formatMoney },
 };
 const signedMoney = (n: number) => (n < 0 ? `−${formatMoney(-n)}` : formatMoney(n));
+
+/** Under someone's pay: "$1,420 revenue · 33% is $468.60 · 82% efficient". */
+function performanceLine(x: NonNullable<PersonPay["performance"]>, percent: number | null) {
+  return [
+    `${formatMoney(x.revenue)} revenue on ${x.visits} ${x.visits === 1 ? "visit" : "visits"}`,
+    percent != null && `${percent}% is ${formatMoneyCents(x.earned)}`,
+    x.efficiency != null && `${Math.round(x.efficiency * 100)}% efficient`,
+  ].filter(Boolean).join(" · ");
+}
 
 export function PayPeriods({ header, team, onOpenWeek }: { header: (actions: ReactNode) => ReactNode; team: TeamMember[]; onOpenWeek: (userId: string, monday: string) => void }) {
   const session = useSession();
@@ -116,6 +127,9 @@ export function PayPeriods({ header, team, onOpenWeek }: { header: (actions: Rea
   const piece = (d?.piece_amount ?? 0) > 0;
   const commission = Boolean(d?.people.some((p) => (p.commission_amount ?? 0) !== 0 || (p.commission?.length ?? 0) > 0));
   const anyPaid = Boolean(d?.people.some((p) => p.paid));
+  // Pay for performance: shown while the business pays it, or a period paid some.
+  const p4p = Boolean(d?.p4p) || (d?.p4p_amount ?? 0) > 0;
+  const p4pRevenue = (d?.people ?? []).reduce((s, p) => s + (p.performance?.revenue ?? 0), 0);
   const stillOwed = owed.reduce((s, p) => s + totalOf(p), 0);
   // Mileage paid back with pay: shown once the business pays it back, or a period paid some.
   const unit = distanceUnit(businessCountry(session.company));
@@ -207,6 +221,7 @@ export function PayPeriods({ header, team, onOpenWeek }: { header: (actions: Rea
                 value={formatMoney(d.amount)}
                 note={piece || commission ? [piece && `${formatMoney(d.piece_amount)} piece pay`, commission && `${formatMoneyCents(d.commission_amount ?? 0)} commission`].filter(Boolean).join(" · ") : "At each person's rate"}
               />
+              {p4p && <Stat label="Pay for performance" value={formatMoney(d.p4p_amount ?? 0)} note={d.p4p ? `${d.p4p.percent}% of ${formatMoney(p4pRevenue)} revenue finished, over hourly pay` : "Paid over hourly pay"} />}
               {mileage && <Stat label="Mileage paid back" value={formatMoneyCents(d.mileage_amount ?? 0)} note={`${distanceLabel(d.mileage_distance ?? 0, unit)}${d.mileage_rate != null ? ` at ${perUnit(d.mileage_rate)}` : ""}`} />}
               <Stat label="Still to pay" value={formatMoney(stillOwed)} note={owed.length ? `${owed.length} ${owed.length === 1 ? "person" : "people"}` : "Everyone's paid"} />
             </StatStrip>
@@ -258,6 +273,7 @@ export function PayPeriods({ header, team, onOpenWeek }: { header: (actions: Rea
                       ...(p.hours > 0 || p.hourly_amount !== 0 ? [`${PARTS.hourly.money(p.hourly_amount)} ${PARTS.hourly.words}`] : []),
                       ...(piece ? [p.piece_amount > 0 ? `${formatMoney(p.piece_amount)} piece pay` : "no piece pay"] : []),
                       ...((p.commission_amount ?? 0) !== 0 ? [`${signedMoney(p.commission_amount)} commission`] : []),
+                      ...((p.p4p_amount ?? 0) > 0 ? [`${formatMoney(p.p4p_amount!)} pay for performance`] : []),
                       ...((p.mileage_amount ?? 0) > 0 ? [`${formatMoney(p.mileage_amount!)} mileage`] : []),
                     ];
                     const quiet = [
@@ -301,6 +317,7 @@ export function PayPeriods({ header, team, onOpenWeek }: { header: (actions: Rea
                               {words.join(" · ") || "Nothing yet"}
                               {(p.commission?.length ?? 0) > 0 && <> · <button type="button" className={styles.linkButton} onClick={() => setStatementOf(p)}>Statement</button></>}
                             </span>
+                            {p.performance && <small className={styles.pieceJobs}>{performanceLine(p.performance, d.p4p?.percent ?? null)}</small>}
                             {p.piece.length > 0 && <small className={styles.pieceJobs} title={pieceJobs(p, formatMoneyCents)}>{pieceJobs(p, formatMoneyCents)}</small>}
                           </span>
                         </td>
@@ -336,7 +353,7 @@ export function PayPeriods({ header, team, onOpenWeek }: { header: (actions: Rea
                 {anyWaiting && <span><i data-waiting="" />Not approved</span>}
               </div>
               <p className={styles.note}>
-                Approved time at each person&apos;s pay rate{piece ? ", plus piece pay for work done on jobs in this period" : ""}{commission ? ", plus commission earned in it" : ""}. {BREAK_RULE[breakPay(session.company.settings)]}{" "}
+                Approved time at each person&apos;s pay rate{piece ? ", plus piece pay for work done on jobs in this period" : ""}{commission ? ", plus commission earned in it" : ""}{p4p ? ", plus pay for performance where someone's share of the revenue they finished came to more than their hourly pay that week" : ""}. {BREAK_RULE[breakPay(session.company.settings)]}{" "}
                 {d.overtime_note ?? "Hours over 40 in a week are shown for your payroll service; the amounts here are at straight time."}{" "}
                 {STATE_OVERTIME_NOTE}
                 {d.people.some((p) => (p.already_paid_hours ?? 0) > 0) && " Hours already paid with another period aren't counted again."}
